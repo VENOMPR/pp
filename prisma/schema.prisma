@@ -1,0 +1,173 @@
+// Prisma schema for Kraven
+// Local development uses SQLite. For Vercel serverless production, switch provider to "postgresql"
+// and point DATABASE_URL to your hosted Postgres / Neon / Supabase connection string.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+enum AdminRole {
+  SUPER_ADMIN
+  REVIEWER
+  AUDITOR
+}
+
+enum SessionStatus {
+  CREATED
+  STEP_1_PENDING
+  STEP_1_APPROVED
+  STEP_2_PENDING
+  STEP_2_APPROVED
+  VERIFICATION_PENDING
+  RETRY_REQUIRED
+  REJECTED
+  SUCCESS
+  EXPIRED
+  CANCELLED
+}
+
+enum AdminDecision {
+  APPROVE
+  REJECT
+  REQUEST_CORRECTION
+  CANCEL_SESSION
+}
+
+model Admin {
+  id           String        @id @default(cuid())
+  email        String        @unique
+  name         String
+  passwordHash String
+  role         AdminRole     @default(REVIEWER)
+  isActive     Boolean       @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  actions      AdminAction[]
+  auditLogs    AuditLog[]
+
+  @@index([email])
+  @@index([role, isActive])
+}
+
+model Session {
+  id                      String             @id @default(cuid())
+  tokenHash               String             @unique
+  maskedIdentifier        String
+  identifierFingerprint   String?
+  currentStep             Int                @default(1)
+  totalSteps              Int                @default(2)
+  status                  SessionStatus      @default(CREATED)
+  correctionTargetStep    Int?
+  correctionReason        String?
+  verificationCodeHash    String?
+  verificationSalt        String?
+  verificationExpiresAt   DateTime?
+  verificationAttempts    Int                @default(0)
+  maxVerificationAttempts Int                @default(3)
+  expiresAt               DateTime
+  completedAt             DateTime?
+  createdAt               DateTime           @default(now())
+  updatedAt               DateTime           @updatedAt
+
+  events                  SessionEvent[]
+  validationResults       ValidationResult[]
+  adminActions            AdminAction[]
+  auditLogs               AuditLog[]
+
+  @@index([status, updatedAt])
+  @@index([createdAt])
+  @@index([expiresAt])
+  @@index([currentStep])
+}
+
+model SessionEvent {
+  id           String         @id @default(cuid())
+  sessionId    String
+  type         String
+  fromStatus   SessionStatus?
+  toStatus     SessionStatus
+  step         Int
+  message      String
+  metadataJson String?
+  createdAt    DateTime       @default(now())
+
+  session      Session        @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, createdAt])
+  @@index([toStatus])
+}
+
+model ValidationResult {
+  id        String   @id @default(cuid())
+  sessionId String
+  step      Int
+  ruleName  String
+  passed    Boolean
+  summary   String
+  createdAt DateTime @default(now())
+
+  session   Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, step])
+  @@index([ruleName, passed])
+}
+
+model AdminAction {
+  id             String        @id @default(cuid())
+  sessionId      String
+  adminId        String
+  action         AdminDecision
+  note           String?
+  previousStatus SessionStatus
+  newStatus      SessionStatus
+  createdAt      DateTime      @default(now())
+
+  session        Session       @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  admin          Admin         @relation(fields: [adminId], references: [id], onDelete: Restrict)
+
+  @@index([sessionId, createdAt])
+  @@index([adminId, createdAt])
+  @@index([action])
+}
+
+model AuditLog {
+  id           String   @id @default(cuid())
+  actorType    String
+  actorId      String?
+  adminId      String?
+  sessionId    String?
+  action       String
+  resourceType String
+  resourceId   String?
+  detailsJson  String?
+  ipAddress    String?
+  userAgent    String?
+  createdAt    DateTime @default(now())
+
+  admin        Admin?   @relation(fields: [adminId], references: [id], onDelete: SetNull)
+  session      Session? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([actorType, action])
+  @@index([adminId])
+  @@index([sessionId])
+}
+
+model Settings {
+  id                          String   @id @default("default")
+  sessionExpirationMinutes    Int      @default(30)
+  verificationExpirationSeconds Int    @default(300)
+  maxVerificationAttempts     Int      @default(3)
+  autoCleanupEnabled          Boolean  @default(true)
+  rateLimitPerMinute          Int      @default(60)
+  widgetConfigJson            String?
+  updatedById                 String?
+  updatedAt                   DateTime @updatedAt
+}
